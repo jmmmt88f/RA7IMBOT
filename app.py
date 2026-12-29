@@ -229,9 +229,10 @@ def run_async(coro):
 
 class xCLF():
 
-    def __init__(xSeT, id, password):
+    def __init__(xSeT, id, password, region=None):
         xSeT.id = id
         xSeT.password = password
+        xSeT.region = str(region or REGION or "ME").upper()
         xSeT.thread_pool = ThreadPoolExecutor(max_workers=20)
         xSeT.active_threads = []
         xSeT.thread_timeout = 30
@@ -851,7 +852,7 @@ class xCLF():
             if generation != xSeT.music_generation or xSeT.music_cancelled:
                 return
             if xSeT.music_player is None:
-                region_prefix = str(REGION or 'ME').upper()
+                region_prefix = str(getattr(xSeT, 'region', None) or REGION or 'ME').upper()
                 xSeT.music_player = VoIcEpLaYeR(
                     str(xSeT.AccounT_Uid), rEgIoNpReFiX=region_prefix,
                     eXtReGiOn=region_prefix,
@@ -1722,7 +1723,7 @@ class xCLF():
     def GeNToKeNLogin(xSeT):
     
         try:
-            lg = xLogin(xSeT.id, xSeT.password, REGION)
+            lg = xLogin(xSeT.id, xSeT.password, xSeT.region)
             if not lg.run():
                 print(f"[{xSeT.id}] Login failed")
                 time.sleep(10)
