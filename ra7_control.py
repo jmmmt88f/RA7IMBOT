@@ -117,19 +117,24 @@ def _run(uid, password, region):
         rec["status"] = "connecting"
         rec["last_error"] = ""
     try:
-        # Allocate first so the manager can stop this exact xCLF instance while its
-        # original constructor performs xLogin and runs the existing socket engine.
+        # The original B9TGgFf xCLF constructor accepts exactly (uid, password).
+        # Passing region as a third positional argument raises TypeError before
+        # xLogin is ever called, which surfaced in the UI as
+        # login_failed_or_connection_not_established.
+        # Its original GeNToKeNLogin reads REGION from app.py globals.
+        engine.REGION = str(region or "ME").upper()
         obj = engine.xCLF.__new__(engine.xCLF)
         with accounts_lock:
-            if uid in accounts: accounts[uid]["engine"] = obj
-        obj.__init__(uid, password, region)
+            if uid in accounts:
+                accounts[uid]["engine"] = obj
+        obj.__init__(uid, password)
         with accounts_lock:
             if uid in accounts and not accounts[uid]["stop"].is_set():
                 if getattr(obj, "JwT_ToKen", None):
                     accounts[uid]["status"] = "online"
                 else:
                     accounts[uid]["status"] = "error"
-                    accounts[uid]["last_error"] = "login_failed_or_connection_not_established"
+                    accounts[uid]["last_error"] = "Original xCLF login returned without a JWT; check credentials, region, game endpoint availability, and the console login error."
     except Exception as exc:
         with accounts_lock:
             if uid in accounts:
