@@ -1175,12 +1175,12 @@ class xCLF():
                     with xSeT.socket_send_lock:
                         xSeT.CliEnts.send(xMsgPr(f'''
 
-[b][c][FFFFFF]xASTRA       ᴮᴼᵀ
+[b][c][FFFFFF]Ra7iM      ᴮᴼᵀ
 
 [e6df22][B] Telegram Official : 
-[FF69B4]@IU_IE
+[FF69B4]@jmt8f
 
-[FF0000]البوت مصنوع لي اغتـــــــصاب الاعبين
+[FF0000]البوت مصنوع لي اغتـــــــصاب و نيًك الاعبين
 
 [9370DB]To See Command ?
 [0dff9a]@help
