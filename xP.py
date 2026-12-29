@@ -329,6 +329,24 @@ def xMsgPr(Msg, Tp, Tp2, id, K, V):
     return GeneRaTePk(str(Pk), '1215', K, V)
 
 # ================== MsqSq (النسخة الصحيحة) ==================
+def xPrivateMsgPr(Msg, Tp, Tp2, id, K, V):
+    """Build a direct/private chat reply packet (1201) instead of squad chat (1215)."""
+    fields = {
+        1: id, 2: Tp2, 3: Tp, 4: Msg, 5: 1735129800, 7: 2,
+        9: {
+            1: "RA7 BOT", 2: xBunnEr(), 3: 901048018, 4: 330,
+            5: 801042506, 8: "RA7 BOT", 10: 1,
+            13: {1: 2, 2: 1},
+            14: {1: 1158053040, 2: 8,
+                 3: "\u0010\u0015\b\n\v\u0015\f\x0f\x11\x04\x07\x02\x03\r\x0e\x12\x01\x05\x06"}
+        },
+        10: "en", 13: {2: 1, 3: 1}, 14: {}
+    }
+    payload = str(CrEaTe_ProTo(fields).hex())
+    payload = "080112" + EnC_Uid(len(payload) // 2, Tp='Uid') + payload
+    return GeneRaTePk(payload, '1201', K, V)
+
+
 def MsqSq(Msg, id, K, V):
     fields = {
         1: id, 2: id, 4: Msg, 5: 1756580149, 7: 2, 8: 904990072,

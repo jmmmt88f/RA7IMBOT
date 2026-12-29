@@ -29,6 +29,63 @@ from cfonts import render, say
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
+def _read_pb_varint(buf, pos):
+    value = shift = 0
+    while pos < len(buf):
+        byte = buf[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        if not (byte & 0x80):
+            return value, pos
+        shift += 7
+        if shift > 70:
+            raise ValueError("invalid protobuf varint")
+    raise ValueError("truncated protobuf varint")
+
+
+def _pb_fields(buf):
+    pos = 0
+    while pos < len(buf):
+        key, pos = _read_pb_varint(buf, pos)
+        number, wire = key >> 3, key & 7
+        if wire == 0:
+            value, pos = _read_pb_varint(buf, pos)
+        elif wire == 2:
+            size, pos = _read_pb_varint(buf, pos)
+            end = pos + size
+            if end > len(buf):
+                raise ValueError("truncated protobuf field")
+            value, pos = buf[pos:end], end
+        elif wire == 1:
+            end = pos + 8
+            if end > len(buf): raise ValueError("truncated fixed64")
+            value, pos = buf[pos:end], end
+        elif wire == 5:
+            end = pos + 4
+            if end > len(buf): raise ValueError("truncated fixed32")
+            value, pos = buf[pos:end], end
+        else:
+            raise ValueError("unsupported protobuf wire type")
+        yield number, wire, value
+
+
+def _decode_private_whisper(packet):
+    # Incoming direct messages use the 120000 frame and DecodeWhisper.Data field 5.
+    raw = packet[5:]  # strip the 5-byte transport header
+    outer = list(_pb_fields(raw))
+    nested = next((v for n, w, v in outer if n == 5 and w == 2), None)
+    if nested is None:
+        # Some server frames include a 10-character prefix before protobuf bytes.
+        nested = bytes.fromhex(packet.hex()[10:])
+    uid = chat_type = None
+    message = ""
+    for number, wire, value in _pb_fields(nested):
+        if number == 1 and wire == 0: uid = value
+        elif number == 3 and wire == 0: chat_type = value
+        elif number == 4 and wire == 2: message = value.decode("utf-8", "ignore").strip()
+    return uid, chat_type, message
+
+
 connected_clients = {}
 connected_clients_lock = threading.Lock()
 
@@ -1175,6 +1232,39 @@ class xCLF():
             try:
                 xSeT.DaTa = xSeT.CliEnts.recv(1024)
 
+                # Direct/private friend messages arrive as DecodeWhisper (120000),
+                # not as the squad-chat JSON packet handled below.
+                if xSeT.DaTa and xSeT.DaTa.hex().startswith("120000"):
+                    try:
+                        private_uid, private_type, private_text = _decode_private_whisper(xSeT.DaTa)
+                        if (private_uid is not None and private_type not in (0, 1)
+                                and private_text and str(private_uid) != str(xSeT.DeCode_CliEnt_Uid)):
+                            print(f"PRIVATE_CHAT_RX uid={private_uid} text={private_text[:120]!r}")
+                            command = private_text.strip().lower()
+                            if command in ("@help", "help", "/help", "@start", "/start"):
+                                private_help = """[FFFFFF][B]✦ RA7 BOT — PRIVATE COMMANDS ✦
+[00FFFF]@help  عرض قائمة الأوامر
+[00FF7F]@5 / @6  إنشاء فريق ودعوتك
+[FFD700]@add UID  إرسال طلب صداقة
+[FFD700]@remove UID  حذف صديق (للمالك)
+[00FFFF]@song TEAMCODE NAME  تشغيل الموسيقى داخل السكواد
+[FF4081]@stopsong  إيقاف الموسيقى
+[9370DB]@get UID  معلومات اللاعب
+[FFFFFF]لأوامر السكواد الأخرى استخدم @help داخل شات الفريق.
+[00FFFF]@jmt8f"""
+                                reply = xPrivateMsgPr(private_help, 2, int(private_uid), int(private_uid), key, iv)
+                                with xSeT.socket_send_lock:
+                                    xSeT.CliEnts.send(reply)
+                                print(f"PRIVATE_CHAT_TX help uid={private_uid}")
+                            else:
+                                reply = xPrivateMsgPr("[FFCC00]اكتب @help لعرض الأوامر. | @jmt8f", 2, int(private_uid), int(private_uid), key, iv)
+                                with xSeT.socket_send_lock:
+                                    xSeT.CliEnts.send(reply)
+                                print(f"PRIVATE_CHAT_TX hint uid={private_uid}")
+                            continue
+                    except Exception as private_error:
+                        print(f"PRIVATE_CHAT_PARSE_ERROR: {private_error}")
+
                 if len(xSeT.DaTa) == 0:
                     try:
                         xSeT.CliEnts.close()
@@ -1213,62 +1303,61 @@ class xCLF():
                     with xSeT.socket_send_lock:
                         xSeT.CliEnts.send(xMsgPr(f'''
 
-[b][c][FF0000]RA7IM       ᴮᴼᵀ
+[b][c][FFFFFF]xASTRA       ᴮᴼᵀ
 
 [e6df22][B] Telegram Official : 
-[FF69B4]@jmt8f
+[FF69B4]@IU_IE
 
-[FF0000]البوت مصنوع لي نًًيًًك الاعبين
+[FF0000]البوت مصنوع لي اغتـــــــصاب الاعبين
 
 [9370DB]To See Command ?
-[0dff9a]-help
+[0dff9a]@help
 
-[0dfff7]EnJoY BrO !
-
+[0dfff7]EnJoY My FriEnD !
 ''', 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                     time.sleep(0.5)
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
                     return
 
-                if xSeT.InPuTMsG in ("-start", "-help", "/help"):
+                if xSeT.InPuTMsG in ("@start", "@help", "/help"):
                     with xSeT.socket_send_lock:
                         xSeT.CliEnts.send(xMsgPr(f'''                            
 [FFFFFF][B]تحويل وضع الفريق
-[0dff9a]-5x 123456
--6x 123456
+[0dff9a]@5x 123456
+@6x 123456
 
 [FFFFFF][B]سبام على لاعب
-[8a0dff]-spam 123456
+[8a0dff]@spam 123456
 
 [FFFFFF][B] ايقاف سبام على لاعب
-[0dfff7]-stop 123456
+[0dfff7]@stop 123456
 
 [FFFFFF][B]وضع الفريق في الاق
-[f70dff]-lag teamcode
+[f70dff]@lag teamcode
 
 [FFFFFF][B]ارسال رسائل ملونة
-[9370db]-mc meesage
+[9370db]@mc meesage
 
 [FFFFFF][B] ارسال رسائل تسجيل دخول
-[ffa20d]-up teamcode meesage
+[ffa20d]@up teamcode meesage
 
 [FFFFFF][B] معلومات عن اللاعب 
-[e62f22]-get 123456
+[e62f22]@get 123456
 
 
-[FFFFFF][B] اوامر المطور RA7 فقط
+[FFFFFF][B] اوامر المطور فقط
 
 [FFFFFF][B]ارسال طلب صداقة 
-[22e650]-add 123456
+[22e650]@add 123456
 
 [FFFFFF][B]حذف طلب صداقة
-[8a0dff]-remove 123456
+[8a0dff]@remove 123456
 
 [FFFFFF][B]✦ تشغيل الموسيقى داخل السكواد
-[08D9D6]-song <Team Code> <اسم الأغنية>
+[08D9D6]@song <Team Code> <اسم الأغنية>
 
 [FFFFFF][B]✦ إيقاف الموسيقى والخروج من السكواد
-[FF4081]-stopsong
+[FF4081]@stopsong
 ''', 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                     time.sleep(0.5)
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
@@ -1276,12 +1365,12 @@ class xCLF():
 
                 music_text = (xSeT.InPuTMsG or '').strip()
                 music_lower = music_text.lower()
-                if music_lower == '-song' or music_lower.startswith('-song '):
+                if music_lower == '@song' or music_lower.startswith('@song '):
                     parts = music_text.split(maxsplit=2)
                     if len(parts) < 3 or not parts[1].isdigit() or not parts[2].strip():
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FFEA00]الاستخدام الصحيح:\n-song <Team Code> <اسم الأغنية>',
+                                '[b][c][FFEA00]الاستخدام الصحيح:\n@song <Team Code> <اسم الأغنية>',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
                     team_code, query = parts[1], parts[2].strip()
@@ -1294,16 +1383,16 @@ class xCLF():
                     xSeT.Start_Music(team_code, query)
                     continue
 
-                if music_lower == '-stopsong':
+                if music_lower == '@stopsong':
                     xSeT.Stop_Music(announce=True)
                     continue
 
-                if xSeT.InPuTMsG.startswith('-gghv'):
+                if xSeT.InPuTMsG.startswith('@gghv'):
                     parts = xSeT.InPuTMsG[7:].split(" ", 1)
                     if len(parts) < 2:
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -st teamcode name',
+                                '[b][c][FF0000]Error In Use!\nUse: @st teamcode name',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1324,12 +1413,12 @@ class xCLF():
                                 '[b][c][FF0000]Error In TeamCode!',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
 
-                if xSeT.InPuTMsG.startswith('-lag'):
+                if xSeT.InPuTMsG.startswith('@lag'):
                     teamcode = xSeT.InPuTMsG[5:].strip()
                     if not teamcode:
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -lag teamcode',
+                                '[b][c][FF0000]Error In Use!\nUse: @lag teamcode',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1358,12 +1447,12 @@ class xCLF():
                                 '[b][c][FF0000]Error In TeamCode!',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
 
-                if xSeT.InPuTMsG.startswith('-mc'):
+                if xSeT.InPuTMsG.startswith('@mc'):
                     word = xSeT.InPuTMsG[4:].strip()
                     if not word:
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -mc message',
+                                '[b][c][FF0000]Error In Use!\nUse: @mc message',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1379,12 +1468,12 @@ class xCLF():
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
                     return
 
-                if xSeT.InPuTMsG.startswith('-gxyf'):
+                if xSeT.InPuTMsG.startswith('@gxyf'):
                     parts = xSeT.InPuTMsG[5:].split(" ", 1)
                     if len(parts) < 2:
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -m teamcode message',
+                                '[b][c][FF0000]Error In Use!\nUse: @m teamcode message',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1415,12 +1504,12 @@ class xCLF():
                                 '[b][c][FF0000]Error In TeamCode!',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
 
-                if xSeT.InPuTMsG.startswith('-up'):
+                if xSeT.InPuTMsG.startswith('@up'):
                     parts = xSeT.InPuTMsG[4:].split(" ", 1)
                     if len(parts) < 2:
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -up teamcode message',
+                                '[b][c][FF0000]Error In Use!\nUse: @up teamcode message',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1451,12 +1540,12 @@ class xCLF():
                                 '[b][c][FF0000]Error In TeamCode!',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
 
-                if xSeT.InPuTMsG.startswith('-dance'):
+                if xSeT.InPuTMsG.startswith('@dance'):
                     parts = xSeT.InPuTMsG[7:].split()
                     if len(parts) < 3:
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -dance teamcode uid 409~1',
+                                '[b][c][FF0000]Error In Use!\nUse: @dance teamcode uid 409~1',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1503,12 +1592,12 @@ class xCLF():
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
                     return
 
-                if xSeT.InPuTMsG.startswith('-5x'):
+                if xSeT.InPuTMsG.startswith('@5x'):
                     player_id = xSeT.InPuTMsG[4:].strip()
                     if not player_id:
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -5x player_id',
+                                '[b][c][FF0000]Error In Use!\nUse: @5x player_id',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1541,12 +1630,12 @@ class xCLF():
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
                     return
 
-                if xSeT.InPuTMsG.startswith('-6x'):
+                if xSeT.InPuTMsG.startswith('@6x'):
                     player_id = xSeT.InPuTMsG[4:].strip()
                     if not player_id:
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -6x player_id',
+                                '[b][c][FF0000]Error In Use!\nUse: @6x player_id',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1579,12 +1668,12 @@ class xCLF():
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
                     return
 
-                if xSeT.InPuTMsG.startswith('-get'):
+                if xSeT.InPuTMsG.startswith('@get'):
                     uid = xSeT.InPuTMsG[5:].strip()
                     if not uid:
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -get player_id',
+                                '[b][c][FF0000]Error In Use!\nUse: @get player_id',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1605,12 +1694,12 @@ class xCLF():
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
                     return
 
-                if xSeT.InPuTMsG.startswith('-spam'):
+                if xSeT.InPuTMsG.startswith('@spam'):
                     parts = xSeT.InPuTMsG[5:].strip().split()
                     if len(parts) < 1 or not parts[0].isdigit():
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -spam uid',
+                                '[b][c][FF0000]Error In Use!\nUse: @spam uid',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1625,12 +1714,12 @@ class xCLF():
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
                     return
 
-                if xSeT.InPuTMsG.startswith('-stop'):
+                if xSeT.InPuTMsG.startswith('@stop'):
                     parts = xSeT.InPuTMsG[5:].strip().split()
                     if len(parts) < 1 or not parts[0].isdigit():
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -stop uid',
+                                '[b][c][FF0000]Error In Use!\nUse: @stop uid',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1645,7 +1734,7 @@ class xCLF():
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
                     return
 
-                if xSeT.InPuTMsG.startswith('-add'):
+                if xSeT.InPuTMsG.startswith('@add'):
                     if not is_admin(xSeT.DeCode_CliEnt_Uid):
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
@@ -1657,7 +1746,7 @@ class xCLF():
                     if len(parts) < 1 or not parts[0].isdigit():
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -add uid',
+                                '[b][c][FF0000]Error In Use!\nUse: @add uid',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1673,7 +1762,7 @@ class xCLF():
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
                     return
 
-                if xSeT.InPuTMsG.startswith('-remove'):
+                if xSeT.InPuTMsG.startswith('@remove'):
                     if not is_admin(xSeT.DeCode_CliEnt_Uid):
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
@@ -1685,7 +1774,7 @@ class xCLF():
                     if len(parts) < 1 or not parts[0].isdigit():
                         with xSeT.socket_send_lock:
                             xSeT.CliEnts.send(xMsgPr(
-                                '[b][c][FF0000]Error In Use!\nUse: -remove uid',
+                                '[b][c][FF0000]Error In Use!\nUse: @remove uid',
                                 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                         continue
 
@@ -1704,7 +1793,7 @@ class xCLF():
                 if xSeT.InPuTMsG in ("welcome", "hi", "start", "/start", "bot", "/bot", "help", "/help"):
                     with xSeT.socket_send_lock:
                         xSeT.CliEnts.send(xMsgPr(
-                            '[b][c]WeLcoMe IaM xASTRA_BoT If u WaNt See CommanD PuT -help',
+                            '[b][c]WeLcoMe IaM xASTRA_BoT If u WaNt See CommanD PuT @help',
                             2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                     time.sleep(0.5)
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
