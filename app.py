@@ -1303,12 +1303,12 @@ class xCLF():
                     with xSeT.socket_send_lock:
                         xSeT.CliEnts.send(xMsgPr(f'''
 
-[b][c][FFFFFF]xASTRA       ᴮᴼᵀ
+[b][c][FFFFFF]Ra7iM       ᴮᴼᵀ
 
 [e6df22][B] Telegram Official : 
-[FF69B4]@IU_IE
+[FF69B4]@jmt8f
 
-[FF0000]البوت مصنوع لي اغتـــــــصاب الاعبين
+[FF0000]البوت مصنوع لي اغتـــــــصاب و نيًًك الاعبين
 
 [9370DB]To See Command ?
 [0dff9a]@help
@@ -1322,41 +1322,41 @@ class xCLF():
                 if xSeT.InPuTMsG in ("@start", "@help", "/help"):
                     with xSeT.socket_send_lock:
                         xSeT.CliEnts.send(xMsgPr(f'''                            
-[FFFFFF][B]تحويل وضع الفريق
+[FFD700][B]تغير وضع الفريق
 [0dff9a]@5x 123456
-@6x 123456
+[FF7F50]@6x 123456
 
-[FFFFFF][B]سبام على لاعب
+[FFD700][B]سبام على لاعب
 [8a0dff]@spam 123456
 
-[FFFFFF][B] ايقاف سبام على لاعب
+[FFD700][B] ايقاف سبام على لاعب
 [0dfff7]@stop 123456
 
-[FFFFFF][B]وضع الفريق في الاق
+[FFD700][B]وضع الفريق في الاق
 [f70dff]@lag teamcode
 
-[FFFFFF][B]ارسال رسائل ملونة
+[FFD700][B]ارسال رسائل ملونة
 [9370db]@mc meesage
 
-[FFFFFF][B] ارسال رسائل تسجيل دخول
+[FFD700][B] ارسال رسائل تسجيل دخول
 [ffa20d]@up teamcode meesage
 
-[FFFFFF][B] معلومات عن اللاعب 
+[FFD700][B] معلومات عن اللاعب 
 [e62f22]@get 123456
 
 
-[FFFFFF][B] اوامر المطور فقط
+[FFD700][B] اوامر المطور فقط
 
-[FFFFFF][B]ارسال طلب صداقة 
+[FFD700][B]ارسال طلب صداقة 
 [22e650]@add 123456
 
-[FFFFFF][B]حذف طلب صداقة
-[8a0dff]@remove 123456
+[FFD700][B]حذف طلب صداقة
+[ff4500]@remove 123456
 
-[FFFFFF][B]✦ تشغيل الموسيقى داخل السكواد
+[FFD700][B]✦ تشغيل الموسيقى داخل السكواد
 [08D9D6]@song <Team Code> <اسم الأغنية>
 
-[FFFFFF][B]✦ إيقاف الموسيقى والخروج من السكواد
+[FFD700][B]✦ إيقاف الموسيقى والخروج من السكواد
 [FF4081]@stopsong
 ''', 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                     time.sleep(0.5)
