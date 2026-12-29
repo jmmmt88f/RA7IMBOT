@@ -32,8 +32,8 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 connected_clients = {}
 connected_clients_lock = threading.Lock()
 
-admin_uid = "7402735275"
-ADMIN_UIDS = {"7402735275"}
+admin_uid = "16716933868"
+ADMIN_UIDS = {"16716933868"}
 
 EMOTE_LIST = [
     909000063, 909000068, 909000075, 909000081, 909000085,
