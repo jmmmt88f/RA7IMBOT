@@ -9,3 +9,6 @@ cfonts
 urllib3
 yt-dlp
 imageio-ffmpeg
+httpx>=0.27.0
+google-play-scraper>=1.2.2
+protobuf>=6.30.0

@@ -599,7 +599,7 @@ class xLogin:
             16: 7971, 17: 'Adreno (TM) 750', 18: 'OpenGL ES 3.1 v1',
             19: device_id, 20: client_ip, 21: 'en', 22: self.open_id,
             23: '4', 24: 'Handheld', 25: 'Xiaomi 2210132C',
-            26: self.region, 29: self.access_token, 30: 1,
+            26: 'ME', 29: self.access_token, 30: 1,
             41: 'Verizon', 42: 'WIFI',
             57: '7428b253defc164018c604a1ebbfebdf',
             60: 51606, 61: 48000, 62: 2519, 63: 726,
@@ -774,3 +774,39 @@ class xLogin:
 # ================== ALIASES ==================
 generate_packet = GeneRaTePk
 create_proto = CrEaTe_ProTo
+
+# RA7 CONTROL authentication adapter: uses the helper project's existing-account
+# login flow while preserving the original xLogin interface consumed by app.py.
+def _ra7_login_run(self):
+    try:
+        import asyncio
+        from login_engine import do_login
+        try:
+            result = asyncio.run(do_login(self.uid, self.password, self.region))
+        except RuntimeError:
+            loop = asyncio.new_event_loop()
+            try:
+                result = loop.run_until_complete(do_login(self.uid, self.password, self.region))
+            finally:
+                loop.close()
+        if not result:
+            return False
+        self.jwt = result.get("token")
+        self.account_id = int(result.get("bot_uid") or 0)
+        self.key = result.get("key") or Key
+        self.iv = result.get("iv") or Iv
+        self.ts = int(result.get("timestamp") or time.time())
+        self.chat_host = result.get("chat_ip")
+        self.chat_port = int(result.get("chat_port") or 0)
+        self.online_host = result.get("online_ip")
+        self.online_port = int(result.get("online_port") or 0)
+        self.name = result.get("account_name") or f"Bot-{self.uid[-4:]}"
+        self.login_data_raw = result.get("login_data_raw")
+        self.open_id = None
+        self.access_token = None
+        return bool(self.jwt and self.account_id and self.chat_host and self.chat_port)
+    except Exception as exc:
+        print(f"[login:{self.uid}] Authentication error: {type(exc).__name__}: {exc}")
+        return False
+
+xLogin.run = _ra7_login_run

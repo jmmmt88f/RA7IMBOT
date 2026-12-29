@@ -229,11 +229,10 @@ def run_async(coro):
 
 class xCLF():
 
-    def __init__(xSeT, id, password, region=None):
+    def __init__(xSeT, id, password, region="ME"):
         xSeT.id = str(id)
         xSeT.password = password
-        xSeT.region = str(region or REGION).upper()
-        xSeT.stop_event = threading.Event()
+        xSeT.region = str(region or "ME").upper()
         xSeT.thread_pool = ThreadPoolExecutor(max_workers=20)
         xSeT.active_threads = []
         xSeT.thread_timeout = 30
@@ -287,6 +286,43 @@ class xCLF():
             connected_clients[xSeT.id] = xSeT
 
         xSeT.GeNToKeNLogin()
+
+    def Stop_Account(xSeT):
+        """Stop only this account's sockets, music loop and worker threads."""
+        try:
+            for attr in ("stop_secondary", "new_squad_event"):
+                ev = getattr(xSeT, attr, None)
+                if ev and hasattr(ev, "set"):
+                    ev.set()
+            try:
+                xSeT.music_cancelled = True
+                xSeT.music_generation = getattr(xSeT, "music_generation", 0) + 1
+                player = getattr(xSeT, "music_player", None)
+                if player and hasattr(player, "stop"):
+                    player.stop()
+            except Exception:
+                pass
+            for attr in ("CliEnts", "CliEnts2"):
+                sock = getattr(xSeT, attr, None)
+                if sock:
+                    try: sock.shutdown(socket.SHUT_RDWR)
+                    except Exception: pass
+                    try: sock.close()
+                    except Exception: pass
+                    setattr(xSeT, attr, None)
+            try:
+                loop = getattr(xSeT, "music_loop", None)
+                if loop and loop.is_running():
+                    loop.call_soon_threadsafe(loop.stop)
+            except Exception:
+                pass
+            with connected_clients_lock:
+                if connected_clients.get(str(xSeT.id)) is xSeT:
+                    connected_clients.pop(str(xSeT.id), None)
+            return True
+        except Exception as exc:
+            print(f"[STOP:{getattr(xSeT, 'id', '?')}] {type(exc).__name__}: {exc}")
+            return False
 
     def Get_Player_Info(xSeT, uid):
         try:
@@ -1048,43 +1084,6 @@ class xCLF():
                 music_session_owner = None
         return True
 
-    def Stop_Account(xSeT):
-        """Stop only this account's network, music and worker resources."""
-        xSeT.stop_event.set()
-        try:
-            xSeT.Stop_Music(announce=False)
-        except Exception:
-            pass
-        try:
-            xSeT.Stop_Secondary()
-        except Exception:
-            pass
-        # Stop_Secondary is reusable for reconnects and clears its own event;
-        # set it again here so this account's online worker cannot reconnect.
-        try:
-            xSeT.stop_secondary.set()
-        except Exception:
-            pass
-        for attr in ("CliEnts", "CliEnts2"):
-            sock = getattr(xSeT, attr, None)
-            if sock:
-                try:
-                    sock.shutdown(socket.SHUT_RDWR)
-                except Exception:
-                    pass
-                try:
-                    sock.close()
-                except Exception:
-                    pass
-        try:
-            xSeT.thread_pool.shutdown(wait=False, cancel_futures=True)
-        except Exception:
-            pass
-        with connected_clients_lock:
-            if connected_clients.get(xSeT.id) is xSeT:
-                connected_clients.pop(xSeT.id, None)
-        return True
-
     def cleanup_threads(xSeT):
         current_time = time.time()
         xSeT.active_threads = [t for t in xSeT.active_threads
@@ -1120,7 +1119,7 @@ class xCLF():
             online_tok = getattr(xSeT, 'Online_Auth_Token', None)
 
         
-        while not xSeT.stop_event.is_set():
+        while True:
             try:
                 print(f"Connect chat {host}:{port} online {host2}:{port2}")
                 xSeT.CliEnts = socket.create_connection((host, int(port)), timeout=15)
@@ -1172,10 +1171,8 @@ class xCLF():
 
         xSeT.Exemple = xMsGFixinG('Fu*Ck YoU')
 
-        while not xSeT.stop_event.is_set():
+        while True:
             try:
-                if xSeT.CliEnts:
-                    xSeT.CliEnts.settimeout(2.0)
                 xSeT.DaTa = xSeT.CliEnts.recv(1024)
 
                 if len(xSeT.DaTa) == 0:
@@ -1718,10 +1715,6 @@ class xCLF():
             except socket.timeout:
                 continue
             except Exception as e:
-                if xSeT.stop_event.is_set():
-                    break
-                if isinstance(e, socket.timeout):
-                    continue
                 print(f"Error => {e}")
                 xSeT.retry_count += 1
 
@@ -1749,8 +1742,6 @@ class xCLF():
         xSeT.ConnEcT_SerVer(Token, tok, host, port, key, iv, host2, port2)
 
     def ReAccoUnT(xSeT):
-        if xSeT.stop_event.is_set():
-            return
         print(f"Restarting client for account {xSeT.id}...")
         time.sleep(5)
         try:
@@ -1769,7 +1760,7 @@ class xCLF():
     def GeNToKeNLogin(xSeT):
     
         try:
-            lg = xLogin(xSeT.id, xSeT.password, xSeT.region)
+            lg = xLogin(xSeT.id, xSeT.password, getattr(xSeT, "region", "ME"))
             if not lg.run():
                 print(f"[{xSeT.id}] Login failed")
                 time.sleep(10)
