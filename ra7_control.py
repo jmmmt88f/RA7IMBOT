@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from aiohttp import web
 import app as engine
+import friend as friend_api
 
 BASE = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("RA7_CONTROL_DB", str(BASE / "ra7_control.sqlite3")))
@@ -299,18 +300,44 @@ async def account_action(request):
 
 @require_owner
 async def friend_request(request):
-    try: b = await request.json()
-    except Exception: return web.json_response({"ok": False, "error": "invalid_json"}, status=400)
-    uid, target = str(b.get("bot_uid", "")), str(b.get("target_uid", ""))
-    if not target.isdigit() or not (6 <= len(target) <= 15): return web.json_response({"ok": False, "error": "invalid_target_uid"}, status=400)
-    with friend_lock:
-        now = time.time(); prev = friend_last.get(uid, 0)
-        if now - prev < 30: return web.json_response({"ok": False, "error": "cooldown_30_seconds"}, status=429)
-        friend_last[uid] = now
+    try:
+        b = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "invalid_json"}, status=400)
+
+    uid = str(b.get("bot_uid", "")).strip()
+    target = str(b.get("target_uid", "")).strip()
+    if not uid:
+        return web.json_response({"ok": False, "error": "select_bot_account"}, status=400)
+    if not target.isdigit() or not (6 <= len(target) <= 15):
+        return web.json_response({"ok": False, "error": "invalid_target_uid"}, status=400)
+
     obj = _runtime(uid)
-    if not obj or not getattr(obj, "JwT_ToKen", None): return web.json_response({"ok": False, "error": "bot_not_online"}, status=409)
-    ok, result = await engine.send_friend_request(target, obj.JwT_ToKen, getattr(obj, "region", "ME"))
-    return web.json_response({"ok": bool(ok), "result": str(result)})
+    token = str(getattr(obj, "JwT_ToKen", "") or "").strip() if obj else ""
+    if not token:
+        return web.json_response({"ok": False, "error": "bot_token_not_ready", "detail": "Wait until account status becomes online."}, status=409)
+
+    with friend_lock:
+        now = time.time()
+        prev = friend_last.get(uid, 0)
+        if now - prev < 30:
+            return web.json_response({"ok": False, "error": "cooldown_30_seconds"}, status=429)
+        friend_last[uid] = now
+
+    try:
+        login_data = {
+            "token": token,
+            "release_version": getattr(obj, "release_version", None) or "OB56",
+            "server_url": getattr(obj, "client_url", None) or None,
+        }
+        ok, result = await friend_api.send_friend_request(login_data, target)
+        print(f"[RA7 FRIEND] bot={uid} target={target} result={result}")
+        if not ok:
+            return web.json_response({"ok": False, "error": str(result), "result": str(result)}, status=502)
+        return web.json_response({"ok": True, "result": "sent"})
+    except Exception as exc:
+        print(f"[RA7 FRIEND] exception bot={uid}: {type(exc).__name__}: {exc}")
+        return web.json_response({"ok": False, "error": "friend_request_internal_error", "detail": f"{type(exc).__name__}: {str(exc)[:180]}"}, status=500)
 
 
 HTML = r"""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RA7 CONTROL</title><style>

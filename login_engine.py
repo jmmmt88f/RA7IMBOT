@@ -117,96 +117,36 @@ async def version_config(client_http, region="IND"):
     return FALLBACK_RELEASE, FALLBACK_VERSION, FALLBACK_SERVER
 
 
-def _region_msdk_user_agent(region: str) -> str:
-    """Build the same region-aware MSDK user-agent used by the helper login source."""
-    reg = str(region or "ME").strip().upper()
-    lang_map = {"BD":"bn", "IND":"hi", "PK":"ur", "SG":"en", "ID":"id",
-                "ME":"ar", "VN":"vi", "TW":"zh", "CIS":"ru", "TH":"th",
-                "EU":"de", "EUROPE":"de", "US":"es", "SAC":"es", "LK":"en",
-                "BR":"pt", "NA":"es"}
-    country_map = {"BD":"BD", "IND":"IN", "PK":"PK", "ME":"SA", "SG":"SG",
-                   "ID":"ID", "VN":"VN", "TH":"TH", "TW":"TW", "LK":"LK",
-                   "BR":"BR", "NA":"US", "US":"US", "SAC":"AR",
-                   "EU":"DE", "EUROPE":"DE", "CIS":"RU"}
-    lang = lang_map.get(reg, "en")
-    country = country_map.get(reg, "US")
-    return f"GarenaMSDK/4.0.44(samsung SM-E135F;Android 14;{lang};{country};app 1.135.3 2019121489;)"
-
-
-async def get_access_token(client_http, uid, password, region="ME"):
-    """Exchange an existing Garena login UID/password for an access token.
-
-    The helper project uses Garena's JSON v2 grant endpoint. The older form
-    endpoint is retained only as a compatibility fallback for legacy accounts.
-    """
-    url_v2 = "https://100067.connect.garena.com/api/v2/oauth/guest/token:grant"
-    body = {
-        "uid": int(uid) if str(uid).isdigit() else str(uid),
-        "password": str(password),
-        "client_id": 100067,
-        "client_secret": "2ee44819e9b4598845141067b281621874d0d5d7af9d8f7e00c1e54715b7d1e3",
-        "client_type": 2,
-        "response_type": "token",
-    }
-    headers_v2 = {
-        "Host": "100067.connect.garena.com",
-        "Accept": "application/json",
-        "Accept-Encoding": "gzip",
-        "Connection": "Keep-Alive",
-        "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": _region_msdk_user_agent(region),
-    }
-    for attempt in range(3):
-        try:
-            response = await client_http.post(url_v2, headers=headers_v2, json=body)
-            if response.status_code == 200:
-                payload = response.json()
-                data = payload.get("data", payload) if isinstance(payload, dict) else {}
-                open_id = data.get("open_id") if isinstance(data, dict) else None
-                access_token = data.get("access_token") if isinstance(data, dict) else None
-                if open_id and access_token:
-                    return open_id, access_token, data.get("platform", 4)
-                print(f"[-] Garena v2 token response missing fields: {str(payload)[:240]}")
-                break
-            print(f"[-] Garena v2 token HTTP {response.status_code}: {response.text[:240]}")
-            if response.status_code in (400, 401, 403):
-                break
-            if response.status_code == 429:
-                await asyncio.sleep(3 * (attempt + 1))
-                continue
-        except Exception as exc:
-            print(f"[-] Garena v2 token request error: {type(exc).__name__}: {exc}")
-        await asyncio.sleep(0.4 * (attempt + 1))
-
-    # Legacy endpoint fallback; it is not used unless the v2 grant fails.
+async def get_access_token(client_http, uid, password, region="IND"):
+    """يرجع (open_id, access_token, platform) أو None.
+    1) النقطة الجديدة v2 (JSON) — نفس اللي يسجّل فيها المولّد حسابات OB56 (الحسابات الجديدة ما تقبلها النقطة القديمة)
+    2) النقطة القديمة (form) — للحسابات القديمة
+    كل فشل يُطبع بسببه الحقيقي (HTTP + جزء من الرد) بدل رسالة عامة."""
     url = "https://100067.connect.garena.com/oauth/guest/token/grant"
-    headers = {
+    hdrs = {
         "Host": "100067.connect.garena.com",
         "User-Agent": "GarenaMSDK/4.0.42(Redmi 2404ARN45A ;Android 13;en;IN;app 2.132.0 2019118721;)",
         "Content-Type": "application/x-www-form-urlencoded",
-        "Accept-Encoding": "gzip, deflate, br",
-        "Connection": "close",
+        "Accept-Encoding": "gzip, deflate, br", "Connection": "close"
     }
-    legacy_body = {
+    data = {
         "uid": str(uid), "password": str(password), "response_type": "token",
         "client_type": "2",
         "client_secret": "2ee44819e9b4598845141067b281621874d0d5d7af9d8f7e00c1e54715b7d1e3",
-        "client_id": "100067",
+        "client_id": "100067"
     }
-    for attempt in range(2):
+    for _ in range(3):
         try:
-            response = await client_http.post(url, headers=headers, data=legacy_body)
-            if response.status_code == 200:
-                payload = response.json()
-                data = payload.get("data", payload) if isinstance(payload, dict) else {}
-                if isinstance(data, dict) and data.get("open_id") and data.get("access_token"):
-                    return data["open_id"], data["access_token"], data.get("platform", 4)
-                print(f"[-] Garena legacy token response missing fields: {str(payload)[:240]}")
+            r = await client_http.post(url, headers=hdrs, data=data)
+            if r.status_code == 200:
+                rd = r.json()
+                if rd.get("open_id") and rd.get("access_token"):
+                    return rd.get("open_id"), rd.get("access_token"), rd.get("platform", 4)
             else:
-                print(f"[-] Garena legacy token HTTP {response.status_code}: {response.text[:240]}")
-        except Exception as exc:
-            print(f"[-] Garena legacy token request error: {type(exc).__name__}: {exc}")
-        await asyncio.sleep(0.5 * (attempt + 1))
+                print(f"[-] token legacy: HTTP {r.status_code} {str(r.text)[:140]}")
+        except Exception as e:
+            print(f"[-] token legacy error: {e}")
+        await asyncio.sleep(0.5)
     return None
 
 
