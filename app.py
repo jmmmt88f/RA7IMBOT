@@ -1213,12 +1213,12 @@ class xCLF():
                     with xSeT.socket_send_lock:
                         xSeT.CliEnts.send(xMsgPr(f'''
 
-[b][c][FFFFFF]xASTRA       ᴮᴼᵀ
+[b][c][FFFFFF]RA7IM       ᴮᴼᵀ
 
 [e6df22][B] Telegram Official : 
-[FF69B4]@IU_IE
+[FF69B4]@jmt8f
 
-[FF0000]البوت مصنوع لي اغتـــــــصاب الاعبين
+[FF0000]البوت مصنوع لي نًًيًًك الاعبين
 
 [9370DB]To See Command ?
 [0dff9a]@help
@@ -1255,7 +1255,7 @@ class xCLF():
 [e62f22]@get 123456
 
 
-[FFFFFF][B] اوامر المطور فقط
+[FFFFFF][B] اوامر المطور RA7 فقط
 
 [FFFFFF][B]ارسال طلب صداقة 
 [22e650]@add 123456
