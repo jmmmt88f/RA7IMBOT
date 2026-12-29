@@ -110,40 +110,53 @@ def _runtime(uid):
 
 
 def _run(uid, password, region):
+    """Create one isolated client using the region-aware xCLF from the merged engine."""
     uid = str(uid)
     with accounts_lock:
         rec = accounts.get(uid)
-        if not rec or rec.get("stop").is_set(): return
+        if not rec or rec.get("stop").is_set():
+            return
         rec["status"] = "connecting"
         rec["last_error"] = ""
     try:
-        # The original B9TGgFf xCLF constructor accepts exactly (uid, password).
-        # Passing region as a third positional argument raises TypeError before
-        # xLogin is ever called, which surfaced in the UI as
-        # login_failed_or_connection_not_established.
-        # Its original GeNToKeNLogin reads REGION from app.py globals.
-        engine.REGION = str(region or "ME").upper()
-        obj = engine.xCLF.__new__(engine.xCLF)
+        # xCLF in the merged B9TGgFf engine accepts (uid, password, region).
+        # Keep construction inside this account's worker thread: its constructor
+        # performs the original login and starts the original game connections.
+        obj = engine.xCLF(uid, password, str(region or "ME").upper())
         with accounts_lock:
-            if uid in accounts:
-                accounts[uid]["engine"] = obj
-        obj.__init__(uid, password)
-        with accounts_lock:
-            if uid in accounts and not accounts[uid]["stop"].is_set():
-                if getattr(obj, "JwT_ToKen", None):
-                    accounts[uid]["status"] = "online"
+            rec = accounts.get(uid)
+            if rec:
+                rec["engine"] = obj
+                if rec["stop"].is_set():
+                    rec["status"] = "stopped"
+                elif getattr(obj, "JwT_ToKen", None):
+                    rec["status"] = "online"
+                    rec["last_error"] = ""
                 else:
-                    accounts[uid]["status"] = "error"
-                    accounts[uid]["last_error"] = "Original xCLF login returned without a JWT; check credentials, region, game endpoint availability, and the console login error."
+                    rec["status"] = "error"
+                    rec["last_error"] = "Login failed: authentication did not return a game token. Check the UID, original login password, selected region, and server response in the console."
+                    try:
+                        obj.Stop_Account()
+                    except Exception:
+                        pass
     except Exception as exc:
+        # Clean up a partially-created client so a failed login cannot leave a ghost session.
+        partial = engine.connected_clients.get(uid)
+        if partial:
+            try:
+                partial.Stop_Account()
+            except Exception:
+                pass
         with accounts_lock:
-            if uid in accounts:
-                accounts[uid]["status"] = "error"
-                accounts[uid]["last_error"] = str(exc)[:240]
+            rec = accounts.get(uid)
+            if rec:
+                rec["status"] = "error"
+                rec["last_error"] = f"{type(exc).__name__}: {exc}"[:240]
     finally:
         with accounts_lock:
             rec = accounts.get(uid)
-            if rec and rec["stop"].is_set(): rec["status"] = "stopped"
+            if rec and rec["stop"].is_set():
+                rec["status"] = "stopped"
 
 
 def _start(uid):
@@ -258,8 +271,13 @@ async def add_account(request):
         with db() as c: c.execute("INSERT INTO bot_accounts(uid,encrypted_password,region,enabled,status,created,updated) VALUES(?,?,?,0,'stopped',?,?)", (uid, encrypted, region, now, now))
     except sqlite3.IntegrityError:
         return web.json_response({"ok": False, "error": "duplicate_uid"}, status=409)
-    with accounts_lock: accounts[uid] = {"password": password, "region": region, "status": "stopped", "last_error": "", "stop": threading.Event(), "thread": None, "engine": None}
-    return web.json_response({"ok": True, "uid": uid})
+    with accounts_lock:
+        accounts[uid] = {"password": password, "region": region, "status": "stopped", "last_error": "", "stop": threading.Event(), "thread": None, "engine": None}
+    # Adding an account means add + start. No second manual click is required.
+    started, start_message = _start(uid)
+    if not started:
+        return web.json_response({"ok": False, "uid": uid, "error": start_message}, status=500)
+    return web.json_response({"ok": True, "uid": uid, "status": "connecting", "message": "account_saved_and_starting"})
 
 
 @require_owner
@@ -301,7 +319,7 @@ HTML = r"""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta 
 async function api(url,data){let r=await fetch(url,{method:data?'POST':'GET',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:data?JSON.stringify(data):undefined});let j=await r.json();if(r.status===401){document.getElementById('app').classList.add('hidden');document.getElementById('login').classList.remove('hidden')}return j}
 async function doLogin(){let j=await api('/api/login',{password:pw.value});loginMsg.textContent=j.ok?'تم الدخول':'كلمة المرور غير صحيحة';if(j.ok){login.classList.add('hidden');app.classList.remove('hidden');refresh()}}
 async function doLogout(){await api('/api/logout',{});app.classList.add('hidden');login.classList.remove('hidden')}
-async function addAccount(){let j=await api('/api/accounts',{uid:uid.value,password:pass.value,region:region.value});addMsg.textContent=j.ok?'تمت إضافة الحساب. شغّله من القائمة.':(j.error||'فشل');if(j.ok){uid.value='';pass.value='';refresh()}}
+async function addAccount(){let j=await api('/api/accounts',{uid:uid.value,password:pass.value,region:region.value});addMsg.textContent=j.ok?'تم حفظ الحساب وبدأ تسجيل الدخول والتشغيل تلقائياً…':(j.error||'فشل');if(j.ok){uid.value='';pass.value='';refresh();setTimeout(refresh,2500);setTimeout(refresh,6000)}}
 async function act(uid,a){if(a==='delete'&&!confirm('هل تريد حذف الحساب؟'))return;let j=await api(`/api/accounts/${encodeURIComponent(uid)}/${a}`,{});alert(j.message||j.error||'تم');refresh()}
 async function refresh(){let j=await api('/api/accounts');if(!j.ok)return;accounts.innerHTML='';friendBot.innerHTML='';for(let a of j.accounts){let o=document.createElement('option');o.value=a.uid;o.textContent=a.uid+' — '+a.status;friendBot.appendChild(o);let d=document.createElement('div');d.className='account';let st=a.status==='online'?'status online':'status';d.innerHTML=`<b>UID: ${a.uid}</b><div class="${st}">الحالة: ${a.status}</div><div class="muted">المنطقة: ${a.region} · ${a.running?'الخيط يعمل':'الخيط متوقف'}</div><div class="muted">آخر خطأ: ${a.last_error||'لا يوجد'}</div><div class="actions"><button onclick="act('${a.uid}','start')">تشغيل</button><button class="alt" onclick="act('${a.uid}','stop')">إيقاف</button><button class="alt" onclick="act('${a.uid}','restart')">إعادة تشغيل</button><button class="danger" onclick="act('${a.uid}','delete')">حذف</button></div>`;accounts.appendChild(d)}}
 async function sendFriend(){let j=await api('/api/friend',{bot_uid:friendBot.value,target_uid:target.value});friendMsg.textContent=j.ok?'نجح إرسال الطلب: '+j.result:'فشل الإرسال: '+(j.error||j.result||'unknown')}
