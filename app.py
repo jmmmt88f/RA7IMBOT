@@ -1213,7 +1213,7 @@ class xCLF():
                     with xSeT.socket_send_lock:
                         xSeT.CliEnts.send(xMsgPr(f'''
 
-[b][c][FFFFFF]RA7IM       ᴮᴼᵀ
+[b][c][FF0000]RA7IM       ᴮᴼᵀ
 
 [e6df22][B] Telegram Official : 
 [FF69B4]@jmt8f
@@ -1223,7 +1223,8 @@ class xCLF():
 [9370DB]To See Command ?
 [0dff9a]@help
 
-[0dfff7]EnJoY My FriEnD !
+[0dfff7]EnJoY BrO !
+
 ''', 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
                     time.sleep(0.5)
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
