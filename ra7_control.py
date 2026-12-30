@@ -331,10 +331,13 @@ async def upload_accounts(request):
                     c.execute("INSERT INTO bot_accounts(uid,encrypted_password,region,enabled,status,created,updated) VALUES(?,?,?,0,'stopped',?,?)", (uid, encrypted, "ME", now, now))
                 with accounts_lock:
                     accounts[uid] = {"password": password, "region": "ME", "status": "stopped", "last_error": "", "stop": threading.Event(), "thread": None, "engine": None}
-                _start(uid); added.append(uid)
+                # Bulk import only stores encrypted credentials. Do not launch all
+                # game clients during the HTTP upload request: simultaneous logins
+                # can exhaust the host and make its reverse proxy return HTTP 502.
+                added.append(uid)
             except sqlite3.IntegrityError:
                 continue
-        return web.json_response({"ok": True, "added": len(added), "skipped": invalid + len(parsed) - len(accepted), "limit": MAX_UPLOADED_ACCOUNTS, "remaining": max(0, MAX_UPLOADED_ACCOUNTS-len(existing)-len(added))})
+        return web.json_response({"ok": True, "added": len(added), "skipped": invalid + len(parsed) - len(accepted), "limit": MAX_UPLOADED_ACCOUNTS, "remaining": max(0, MAX_UPLOADED_ACCOUNTS-len(existing)-len(added)), "message": "accounts_saved_stopped_start_manually"})
     except UnicodeDecodeError:
         return web.json_response({"ok": False, "error": "file_must_be_utf8"}, status=400)
     except Exception as exc:
