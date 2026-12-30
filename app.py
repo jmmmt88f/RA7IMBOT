@@ -1290,12 +1290,18 @@ class xCLF():
                 if xSeT.DaTa and xSeT.DaTa.hex().startswith("120000"):
                     try:
                         private_uid, private_type, private_text = _decode_private_whisper(xSeT.DaTa)
-                        if (private_uid is not None and private_type not in (0, 1)
-                                and private_text and str(private_uid) != str(xSeT.DeCode_CliEnt_Uid)):
-                            print(f"PRIVATE_CHAT_RX uid={private_uid} text={private_text[:120]!r}")
+                        # Treat every DecodeWhisper packet as a private-message frame,
+                        # regardless of chat_type (its values vary between game builds).
+                        # Never let a private packet fall through into the legacy squad
+                        # parser, which could emit the unrelated xASTRA welcome message.
+                        if private_uid is not None and private_text and str(private_uid) != str(xSeT.DeCode_CliEnt_Uid):
+                            print(f"PRIVATE_CHAT_RX uid={private_uid} type={private_type} text={private_text[:120]!r}")
                             command = private_text.strip()
                             command_lower = command.lower()
-                            if command_lower in ("@help", "help", "/help", "@start", "/start"):
+                            # Ignore ordinary text/emojis; only explicit commands are handled.
+                            if not command.startswith(("@", "!", "/")) and command_lower not in ("help", "start"):
+                                continue
+                            if command_lower in ("@help", "help", "/help", "!help", "@start", "/start", "!start"):
                                 private_help = """[FFFFFF][B]✦ RA7 BOT — PRIVATE COMMANDS ✦
 [00FFFF]@help  عرض قائمة الأوامر
 [00FF7F]@5x UID / @6x UID  إنشاء فريق ودعوتك
@@ -1347,9 +1353,13 @@ class xCLF():
                                 with xSeT.socket_send_lock:
                                     xSeT.CliEnts.send(reply)
                                 print(f"PRIVATE_CHAT_TX hint uid={private_uid}")
-                            continue
+                        # Consume this frame even when it was an emoji/ordinary text
+                        # or an unsupported whisper payload; do not parse it as squad chat.
+                        continue
                     except Exception as private_error:
                         print(f"PRIVATE_CHAT_PARSE_ERROR: {private_error}")
+                        # Do not reinterpret a malformed whisper frame as squad chat.
+                        continue
 
                 if len(xSeT.DaTa) == 0:
                     try:
@@ -1897,14 +1907,10 @@ class xCLF():
                     xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
                     return
 
-                if xSeT.InPuTMsG in ("welcome", "hi", "start", "/start", "bot", "/bot", "help", "/help"):
-                    with xSeT.socket_send_lock:
-                        xSeT.CliEnts.send(xMsgPr(
-                            '[b][c]WeLcoMe IaM xASTRA_BoT If u WaNt See CommanD PuT @help',
-                            2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
-                    time.sleep(0.5)
-                    xSeT.ReConnecT_Main(Token, tok, host, port, key, iv, host2, port2)
-                    return
+                # Legacy xASTRA welcome handler intentionally removed.
+                # Unknown/ordinary messages must not trigger an unrelated greeting.
+                if xSeT.InPuTMsG.lower().strip() in ("welcome", "hi", "start", "/start", "bot", "/bot", "help", "/help"):
+                    continue
 
                 xSeT.retry_count = 0
                 xSeT.cleanup_threads()
