@@ -229,9 +229,10 @@ def run_async(coro):
 
 class xCLF():
 
-    def __init__(xSeT, id, password):
+    def __init__(xSeT, id, password, region=None):
         xSeT.id = id
         xSeT.password = password
+        xSeT.region = region or REGION
         xSeT.thread_pool = ThreadPoolExecutor(max_workers=20)
         xSeT.active_threads = []
         xSeT.thread_timeout = 30
@@ -851,7 +852,7 @@ class xCLF():
             if generation != xSeT.music_generation or xSeT.music_cancelled:
                 return
             if xSeT.music_player is None:
-                region_prefix = str(REGION or 'ME').upper()
+                region_prefix = str(xSeT.region or 'ME').upper()
                 xSeT.music_player = VoIcEpLaYeR(
                     str(xSeT.AccounT_Uid), rEgIoNpReFiX=region_prefix,
                     eXtReGiOn=region_prefix,
@@ -1175,15 +1176,14 @@ class xCLF():
                     with xSeT.socket_send_lock:
                         xSeT.CliEnts.send(xMsgPr(f'''
 
-[b][c][FFFFFF]xASTRA       ᴮᴼᵀ
+[b][c][FFFFFF]Ra7iM      ᴮᴼᵀ
 
 [e6df22][B] Telegram Official : 
 [FF69B4]@jmt8f
 
-[FF0000]البوت مصنوع لي اغتـــــــصاب ونيًك الاعبين
+[FF0000]البوت مصنوع لي نيًــكً الاعبين
 
-[9370DB]اكتب امر هذا ?
-[0dff9a]@help
+[0dff9a]ab3t msg hda @help
 
 [0dfff7]EnJoY My FriEnD !
 ''', 2, xSeT.DeCode_CliEnt_Uid, xSeT.DeCode_CliEnt_Uid, key, iv))
@@ -1722,7 +1722,7 @@ class xCLF():
     def GeNToKeNLogin(xSeT):
     
         try:
-            lg = xLogin(xSeT.id, xSeT.password, REGION)
+            lg = xLogin(xSeT.id, xSeT.password, xSeT.region)
             if not lg.run():
                 print(f"[{xSeT.id}] Login failed")
                 time.sleep(10)
