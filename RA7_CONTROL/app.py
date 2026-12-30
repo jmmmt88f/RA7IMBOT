@@ -29,63 +29,6 @@ from cfonts import render, say
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-def _read_pb_varint(buf, pos):
-    value = shift = 0
-    while pos < len(buf):
-        byte = buf[pos]
-        pos += 1
-        value |= (byte & 0x7F) << shift
-        if not (byte & 0x80):
-            return value, pos
-        shift += 7
-        if shift > 70:
-            raise ValueError("invalid protobuf varint")
-    raise ValueError("truncated protobuf varint")
-
-
-def _pb_fields(buf):
-    pos = 0
-    while pos < len(buf):
-        key, pos = _read_pb_varint(buf, pos)
-        number, wire = key >> 3, key & 7
-        if wire == 0:
-            value, pos = _read_pb_varint(buf, pos)
-        elif wire == 2:
-            size, pos = _read_pb_varint(buf, pos)
-            end = pos + size
-            if end > len(buf):
-                raise ValueError("truncated protobuf field")
-            value, pos = buf[pos:end], end
-        elif wire == 1:
-            end = pos + 8
-            if end > len(buf): raise ValueError("truncated fixed64")
-            value, pos = buf[pos:end], end
-        elif wire == 5:
-            end = pos + 4
-            if end > len(buf): raise ValueError("truncated fixed32")
-            value, pos = buf[pos:end], end
-        else:
-            raise ValueError("unsupported protobuf wire type")
-        yield number, wire, value
-
-
-def _decode_private_whisper(packet):
-    # Incoming direct messages use the 120000 frame and DecodeWhisper.Data field 5.
-    raw = packet[5:]  # strip the 5-byte transport header
-    outer = list(_pb_fields(raw))
-    nested = next((v for n, w, v in outer if n == 5 and w == 2), None)
-    if nested is None:
-        # Some server frames include a 10-character prefix before protobuf bytes.
-        nested = bytes.fromhex(packet.hex()[10:])
-    uid = chat_type = None
-    message = ""
-    for number, wire, value in _pb_fields(nested):
-        if number == 1 and wire == 0: uid = value
-        elif number == 3 and wire == 0: chat_type = value
-        elif number == 4 and wire == 2: message = value.decode("utf-8", "ignore").strip()
-    return uid, chat_type, message
-
-
 connected_clients = {}
 connected_clients_lock = threading.Lock()
 
@@ -286,10 +229,9 @@ def run_async(coro):
 
 class xCLF():
 
-    def __init__(xSeT, id, password, region="ME"):
-        xSeT.id = str(id)
+    def __init__(xSeT, id, password):
+        xSeT.id = id
         xSeT.password = password
-        xSeT.region = str(region or "ME").upper()
         xSeT.thread_pool = ThreadPoolExecutor(max_workers=20)
         xSeT.active_threads = []
         xSeT.thread_timeout = 30
@@ -343,43 +285,6 @@ class xCLF():
             connected_clients[xSeT.id] = xSeT
 
         xSeT.GeNToKeNLogin()
-
-    def Stop_Account(xSeT):
-        """Stop only this account's sockets, music loop and worker threads."""
-        try:
-            for attr in ("stop_secondary", "new_squad_event"):
-                ev = getattr(xSeT, attr, None)
-                if ev and hasattr(ev, "set"):
-                    ev.set()
-            try:
-                xSeT.music_cancelled = True
-                xSeT.music_generation = getattr(xSeT, "music_generation", 0) + 1
-                player = getattr(xSeT, "music_player", None)
-                if player and hasattr(player, "stop"):
-                    player.stop()
-            except Exception:
-                pass
-            for attr in ("CliEnts", "CliEnts2"):
-                sock = getattr(xSeT, attr, None)
-                if sock:
-                    try: sock.shutdown(socket.SHUT_RDWR)
-                    except Exception: pass
-                    try: sock.close()
-                    except Exception: pass
-                    setattr(xSeT, attr, None)
-            try:
-                loop = getattr(xSeT, "music_loop", None)
-                if loop and loop.is_running():
-                    loop.call_soon_threadsafe(loop.stop)
-            except Exception:
-                pass
-            with connected_clients_lock:
-                if connected_clients.get(str(xSeT.id)) is xSeT:
-                    connected_clients.pop(str(xSeT.id), None)
-            return True
-        except Exception as exc:
-            print(f"[STOP:{getattr(xSeT, 'id', '?')}] {type(exc).__name__}: {exc}")
-            return False
 
     def Get_Player_Info(xSeT, uid):
         try:
@@ -1232,39 +1137,6 @@ class xCLF():
             try:
                 xSeT.DaTa = xSeT.CliEnts.recv(1024)
 
-                # Direct/private friend messages arrive as DecodeWhisper (120000),
-                # not as the squad-chat JSON packet handled below.
-                if xSeT.DaTa and xSeT.DaTa.hex().startswith("120000"):
-                    try:
-                        private_uid, private_type, private_text = _decode_private_whisper(xSeT.DaTa)
-                        if (private_uid is not None and private_type not in (0, 1)
-                                and private_text and str(private_uid) != str(xSeT.DeCode_CliEnt_Uid)):
-                            print(f"PRIVATE_CHAT_RX uid={private_uid} text={private_text[:120]!r}")
-                            command = private_text.strip().lower()
-                            if command in ("@help", "help", "/help", "@start", "/start"):
-                                private_help = """[FFFFFF][B]✦ RA7 BOT — PRIVATE COMMANDS ✦
-[00FFFF]@help  عرض قائمة الأوامر
-[00FF7F]@5 / @6  إنشاء فريق ودعوتك
-[FFD700]@add UID  إرسال طلب صداقة
-[FFD700]@remove UID  حذف صديق (للمالك)
-[00FFFF]@song TEAMCODE NAME  تشغيل الموسيقى داخل السكواد
-[FF4081]@stopsong  إيقاف الموسيقى
-[9370DB]@get UID  معلومات اللاعب
-[FFFFFF]لأوامر السكواد الأخرى استخدم @help داخل شات الفريق.
-[00FFFF]@jmt8f"""
-                                reply = xPrivateMsgPr(private_help, 2, int(private_uid), int(private_uid), key, iv)
-                                with xSeT.socket_send_lock:
-                                    xSeT.CliEnts.send(reply)
-                                print(f"PRIVATE_CHAT_TX help uid={private_uid}")
-                            else:
-                                reply = xPrivateMsgPr("[FFCC00]اكتب @help لعرض الأوامر. | @jmt8f", 2, int(private_uid), int(private_uid), key, iv)
-                                with xSeT.socket_send_lock:
-                                    xSeT.CliEnts.send(reply)
-                                print(f"PRIVATE_CHAT_TX hint uid={private_uid}")
-                            continue
-                    except Exception as private_error:
-                        print(f"PRIVATE_CHAT_PARSE_ERROR: {private_error}")
-
                 if len(xSeT.DaTa) == 0:
                     try:
                         xSeT.CliEnts.close()
@@ -1850,7 +1722,7 @@ class xCLF():
     def GeNToKeNLogin(xSeT):
     
         try:
-            lg = xLogin(xSeT.id, xSeT.password, getattr(xSeT, "region", "ME"))
+            lg = xLogin(xSeT.id, xSeT.password, REGION)
             if not lg.run():
                 print(f"[{xSeT.id}] Login failed")
                 time.sleep(10)
