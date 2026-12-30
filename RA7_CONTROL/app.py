@@ -32,8 +32,8 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 connected_clients = {}
 connected_clients_lock = threading.Lock()
 
-admin_uid = "7402735275"
-ADMIN_UIDS = {"7402735275"}
+admin_uid = "16716933868"
+ADMIN_UIDS = {"16716933868"}
 
 EMOTE_LIST = [
     909000063, 909000068, 909000075, 909000081, 909000085,
@@ -1178,11 +1178,11 @@ class xCLF():
 [b][c][FFFFFF]xASTRA       ᴮᴼᵀ
 
 [e6df22][B] Telegram Official : 
-[FF69B4]@IU_IE
+[FF69B4]@jmt8f
 
-[FF0000]البوت مصنوع لي اغتـــــــصاب الاعبين
+[FF0000]البوت مصنوع لي اغتـــــــصاب ونيًك الاعبين
 
-[9370DB]To See Command ?
+[9370DB]اكتب امر هذا ?
 [0dff9a]@help
 
 [0dfff7]EnJoY My FriEnD !
