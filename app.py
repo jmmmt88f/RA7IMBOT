@@ -1293,22 +1293,55 @@ class xCLF():
                         if (private_uid is not None and private_type not in (0, 1)
                                 and private_text and str(private_uid) != str(xSeT.DeCode_CliEnt_Uid)):
                             print(f"PRIVATE_CHAT_RX uid={private_uid} text={private_text[:120]!r}")
-                            command = private_text.strip().lower()
-                            if command in ("@help", "help", "/help", "@start", "/start"):
+                            command = private_text.strip()
+                            command_lower = command.lower()
+                            if command_lower in ("@help", "help", "/help", "@start", "/start"):
                                 private_help = """[FFFFFF][B]✦ RA7 BOT — PRIVATE COMMANDS ✦
 [00FFFF]@help  عرض قائمة الأوامر
-[00FF7F]@5 / @6  إنشاء فريق ودعوتك
-[FFD700]@add UID  إرسال طلب صداقة
-[FFD700]@remove UID  حذف صديق (للمالك)
-[00FFFF]@song TEAMCODE NAME  تشغيل الموسيقى داخل السكواد
+[00FF7F]@5x UID / @6x UID  إنشاء فريق ودعوتك
+[8a0dff]@ra7 UID  إرسال دعوات من الحسابات المضافة
+[0dfff7]@stop UID  إيقاف الإرسال
+[8a0dff]@spam UID  الأمر القديم للسبام
+[f70dff]@lag TEAMCODE  وضع الفريق في الاق
+[9370db]@mc MESSAGE  إرسال رسائل ملونة
+[ffa20d]@up TEAMCODE MESSAGE  رسائل تسجيل الدخول
+[e62f22]@get UID  معلومات اللاعب
+[22e650]@add UID  إرسال طلب صداقة (للمالك)
+[8a0dff]@remove UID  حذف صديق (للمالك)
+[08D9D6]@song TEAMCODE NAME  تشغيل الموسيقى
 [FF4081]@stopsong  إيقاف الموسيقى
-[9370DB]@get UID  معلومات اللاعب
-[FFFFFF]لأوامر السكواد الأخرى استخدم @help داخل شات الفريق.
+[FFFFFF]أوامر الفريق الأخرى استخدمها داخل شات السكواد.
 [00FFFF]@jmt8f"""
                                 reply = xPrivateMsgPr(private_help, 2, int(private_uid), int(private_uid), key, iv)
                                 with xSeT.socket_send_lock:
                                     xSeT.CliEnts.send(reply)
                                 print(f"PRIVATE_CHAT_TX help uid={private_uid}")
+                            elif command_lower.startswith("@ra7"):
+                                parts = command[4:].strip().split()
+                                if len(parts) != 1 or not parts[0].isdigit():
+                                    result = "استخدم: @ra7 UID"
+                                    ok = False
+                                else:
+                                    ok, result = ra7_start_invites(parts[0])
+                                color = "99FF99" if ok else "FF0000"
+                                reply = xPrivateMsgPr(f"[{color}]{result}", 2, int(private_uid), int(private_uid), key, iv)
+                                with xSeT.socket_send_lock:
+                                    xSeT.CliEnts.send(reply)
+                                print(f"PRIVATE_CHAT_TX ra7 uid={private_uid} ok={ok}")
+                            elif command_lower.startswith("@stop"):
+                                parts = command[5:].strip().split()
+                                if len(parts) != 1 or not parts[0].isdigit():
+                                    ok, result = False, "استخدم: @stop UID"
+                                else:
+                                    ok, result = ra7_stop_invites(parts[0])
+                                    spam_ok, spam_result = spam_stop(parts[0])
+                                    if spam_ok:
+                                        ok, result = True, spam_result
+                                color = "99FF99" if ok else "FF0000"
+                                reply = xPrivateMsgPr(f"[{color}]{result}", 2, int(private_uid), int(private_uid), key, iv)
+                                with xSeT.socket_send_lock:
+                                    xSeT.CliEnts.send(reply)
+                                print(f"PRIVATE_CHAT_TX stop uid={private_uid} ok={ok}")
                             else:
                                 reply = xPrivateMsgPr("[FFCC00]اكتب @help لعرض الأوامر. | @jmt8f", 2, int(private_uid), int(private_uid), key, iv)
                                 with xSeT.socket_send_lock:
