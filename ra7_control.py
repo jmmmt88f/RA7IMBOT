@@ -61,6 +61,9 @@ def init_db():
             enabled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'stopped',
             last_error TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL
         )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS owner_sessions (
+            token TEXT PRIMARY KEY, expires REAL NOT NULL
+        )""")
 
 
 def _enc(data: str) -> bytes:
@@ -87,10 +90,16 @@ def _dec(blob: bytes) -> str:
 
 def _session_ok(request):
     token = request.cookies.get(SESSION_COOKIE, "")
-    with sessions_lock:
-        expiry = sessions.get(token)
-        if expiry and expiry > time.time(): return True
-        sessions.pop(token, None)
+    if not token:
+        return False
+    try:
+        with db() as c:
+            row = c.execute("SELECT expires FROM owner_sessions WHERE token=?", (token,)).fetchone()
+            if row and float(row["expires"]) > time.time():
+                return True
+            c.execute("DELETE FROM owner_sessions WHERE token=?", (token,))
+    except Exception as exc:
+        print("[RA7 SESSION] validation:", type(exc).__name__, str(exc)[:160])
     return False
 
 
@@ -208,11 +217,23 @@ def load_accounts():
         except Exception:
             print("[RA7 CONTROL] Cannot decrypt credentials for UID", row["uid"])
             continue
-        accounts[row["uid"]] = {"password": password, "region": row["region"], "status": "stopped",
+        accounts[row["uid"]] = {"password": password, "region": row["region"],
+                                "status": "starting" if int(row["enabled"] or 0) else "stopped",
                                 "last_error": row["last_error"], "stop": threading.Event(),
                                 "thread": None, "engine": None}
-        # Intentionally do NOT auto-start accounts after server restart.
-        with db() as c: c.execute("UPDATE bot_accounts SET enabled=0,status='stopped' WHERE uid=?", (row["uid"],))
+    # Accounts explicitly started by the owner remain enabled across web-service restarts.
+    enabled_uids = [row["uid"] for row in rows if int(row["enabled"] or 0)]
+    if enabled_uids:
+        def restore_enabled_accounts():
+            print(f"[RA7 AUTO START] restoring {len(enabled_uids)} enabled accounts")
+            for account_uid in enabled_uids:
+                try:
+                    _start(account_uid)
+                except Exception as exc:
+                    print(f"[RA7 AUTO START] UID={account_uid}: {type(exc).__name__}: {exc}")
+                time.sleep(2.0)
+        threading.Thread(target=restore_enabled_accounts, daemon=True,
+                         name="ra7-persistent-autostart").start()
 
 
 async def home(request):
@@ -227,7 +248,9 @@ async def login(request):
         await asyncio.sleep(0.7)
         return web.json_response({"ok": False, "error": "wrong_password"}, status=401)
     token = secrets.token_urlsafe(32)
-    with sessions_lock: sessions[token] = time.time() + SESSION_TTL
+    expiry = time.time() + SESSION_TTL
+    with db() as c:
+        c.execute("INSERT OR REPLACE INTO owner_sessions(token,expires) VALUES(?,?)", (token, expiry))
     resp = web.json_response({"ok": True})
     resp.set_cookie(SESSION_COOKIE, token, httponly=True, secure=os.environ.get("RA7_COOKIE_SECURE", "0") == "1",
                     samesite="Strict", max_age=SESSION_TTL, path="/")
@@ -237,7 +260,8 @@ async def login(request):
 @require_owner
 async def logout(request):
     token = request.cookies.get(SESSION_COOKIE, "")
-    with sessions_lock: sessions.pop(token, None)
+    with db() as c:
+        c.execute("DELETE FROM owner_sessions WHERE token=?", (token,))
     resp = web.json_response({"ok": True}); resp.del_cookie(SESSION_COOKIE, path="/"); return resp
 
 
@@ -352,6 +376,10 @@ async def start_all_accounts(request):
         uids = list(accounts.keys())
     def worker():
         started = 0
+        # Persist intent first; the enabled flag survives a service restart.
+        with db() as c:
+            c.executemany("UPDATE bot_accounts SET enabled=1,updated=? WHERE uid=?",
+                          [(time.time(), uid) for uid in uids])
         for uid in uids:
             try:
                 ok, _ = _start(uid)
@@ -359,7 +387,8 @@ async def start_all_accounts(request):
                     started += 1
             except Exception as exc:
                 print(f"[RA7 START ALL] UID={uid}: {type(exc).__name__}: {exc}")
-            time.sleep(0.35)
+            # Stagger logins to avoid exhausting memory/CPU on small hosting plans.
+            time.sleep(2.0)
         print(f"[RA7 START ALL] requested={len(uids)} accepted={started}")
     threading.Thread(target=worker, daemon=True, name="ra7-start-all").start()
     return web.json_response({"ok": True, "requested": len(uids), "message": "start_all_queued"})
@@ -414,7 +443,12 @@ async def friend_request(request):
             "release_version": getattr(obj, "release_version", None) or "OB56",
             "server_url": getattr(obj, "client_url", None) or None,
         }
-        ok, result = await friend_api.send_friend_request(login_data, target)
+        # Keep the account worker independent from the one-off HTTP friend request.
+        # A timeout/failure must not stop or log out the running game client.
+        ok, result = await asyncio.wait_for(
+            friend_api.send_friend_request(login_data, target, timeout=15.0),
+            timeout=20.0
+        )
         print(f"[RA7 FRIEND] bot={uid} target={target} result={result}")
         if not ok:
             return web.json_response({"ok": False, "error": str(result), "result": str(result)}, status=502)
@@ -427,7 +461,7 @@ async def friend_request(request):
 HTML = r"""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RA7 CONTROL</title><style>
 :root{color-scheme:dark;--red:#ed2638;--bg:#09090d;--panel:#15151c;--muted:#a5a5b2}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 85% 0,#351018 0,transparent 35%),var(--bg);color:#fff;font-family:Tahoma,Arial,sans-serif}.wrap{max-width:1050px;margin:auto;padding:22px}.head{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #44202a;padding:14px 0 22px}.logo{font-size:27px;font-weight:900;color:#fff}.logo b{color:var(--red)}.panel{background:#15151c;border:1px solid #33242a;border-radius:16px;padding:20px;margin:18px 0;box-shadow:0 12px 40px #0006}.hidden{display:none}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}input,select,button{width:100%;padding:13px;border-radius:10px;border:1px solid #39343b;background:#0d0d12;color:#fff;font-size:15px}button{background:var(--red);border:0;font-weight:bold;cursor:pointer}button.alt{background:#29242a}button.danger{background:#6e1822}.actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}.actions button{width:auto;flex:1;min-width:78px;font-size:13px;padding:10px}.muted{color:var(--muted)}.account{border:1px solid #353039;border-radius:12px;padding:14px;margin:10px 0;background:#101015}.status{color:#ffb84d}.status.online{color:#41df91}.msg{padding:10px;color:#ffb84d;min-height:22px}.title{font-size:20px;margin:0 0 15px}@media(max-width:550px){.wrap{padding:12px}.head{align-items:flex-start}.actions button{min-width:70px}}
 </style><div class="wrap"><header class="head"><div class="logo">RA7 <b>CONTROL</b></div><div class="muted">إدارة محرك Free Fire الأصلي</div></header><section id="login" class="panel"><h2 class="title">دخول المالك</h2><input id="pw" type="password" placeholder="كلمة مرور المالك"><div style="height:10px"></div><button onclick="doLogin()">دخول لوحة التحكم</button><div id="loginMsg" class="msg"></div></section><main id="app" class="hidden"><section class="panel"><h2 class="title">رفع ملف الحسابات المملوكة</h2><p class="muted">صيغة كل سطر: UID:Password — يتم تشفير كلمات المرور عند الحفظ.</p><input id="accountsFile" type="file" accept=".txt,text/plain"><label style="display:flex;gap:10px;align-items:center;margin:12px 0"><input id="ownerConfirm" type="checkbox" style="width:auto"> أؤكد أن جميع الحسابات في الملف ملكي أو لدي إذن صريح لإدارتها.</label><button onclick="uploadAccounts()">تأكيد الملكية ورفع الحسابات</button><div id="uploadMsg" class="msg"></div><div class="muted">الحد الأقصى الحالي: يُضبط من ملف ra7_settings.py</div></section><section class="panel"><h2 class="title">إضافة حساب Free Fire موجود</h2><div class="grid"><input id="uid" placeholder="UID الحساب"><input id="pass" type="password" placeholder="كلمة مرور/بيانات الدخول الأصلية"><select id="region"><option value="ME">ME</option><option>EU</option><option>BD</option><option>IND</option><option>ID</option><option>PK</option><option>VN</option><option>TH</option><option>BR</option><option>NA</option></select><button onclick="addAccount()">إضافة الحساب</button></div><div id="addMsg" class="msg"></div></section><section class="panel"><h2 class="title">إرسال طلب صداقة</h2><div class="grid"><select id="friendBot"></select><input id="target" placeholder="UID اللاعب المستهدف"><button onclick="sendFriend()">إرسال طلب الصداقة</button></div><div id="friendMsg" class="msg"></div></section><section class="panel"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 class="title">الحسابات المُدارة</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button style="width:auto" onclick="startAll()">▶ تشغيل كل الحسابات</button><button class="alt" style="width:auto" onclick="refresh()">تحديث</button></div></div><div id="bulkMsg" class="msg"></div><div id="accounts"></div></section><button class="alt" onclick="doLogout()">تسجيل الخروج</button></main></div><script>
-async function api(url,data){let r=await fetch(url,{method:data?'POST':'GET',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:data?JSON.stringify(data):undefined});let j=await r.json();if(r.status===401){document.getElementById('app').classList.add('hidden');document.getElementById('login').classList.remove('hidden')}return j}
+async function api(url,data){let r;try{r=await fetch(url,{method:data?'POST':'GET',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:data?JSON.stringify(data):undefined})}catch(e){return {ok:false,error:'network_error'}}let j;try{j=await r.json()}catch(e){return {ok:false,error:'server_http_'+r.status}}if(r.status===401){document.getElementById('app').classList.add('hidden');document.getElementById('login').classList.remove('hidden')}return j}
 async function doLogin(){let j=await api('/api/login',{password:pw.value});loginMsg.textContent=j.ok?'تم الدخول':'كلمة المرور غير صحيحة';if(j.ok){login.classList.add('hidden');app.classList.remove('hidden');refresh()}}
 async function doLogout(){await api('/api/logout',{});app.classList.add('hidden');login.classList.remove('hidden')}
 async function addAccount(){let j=await api('/api/accounts',{uid:uid.value,password:pass.value,region:region.value});addMsg.textContent=j.ok?'تم حفظ الحساب وبدأ تسجيل الدخول والتشغيل تلقائياً…':(j.error||'فشل');if(j.ok){uid.value='';pass.value='';refresh();setTimeout(refresh,2500);setTimeout(refresh,6000)}}
@@ -435,7 +469,7 @@ async function uploadAccounts(){let f=accountsFile.files[0];if(!f){uploadMsg.tex
 async function act(uid,a){if(a==='delete'&&!confirm('هل تريد حذف الحساب؟'))return;let j=await api(`/api/accounts/${encodeURIComponent(uid)}/${a}`,{});alert(j.message||j.error||'تم');refresh()}
 async function startAll(){if(!confirm('هل تريد تشغيل جميع الحسابات المضافة؟'))return;let j=await api('/api/accounts/bulk/start',{});bulkMsg.textContent=j.ok?`تم إرسال أمر التشغيل لجميع الحسابات (${j.requested}). انتظر قليلاً ثم اضغط تحديث.`:(j.error||'فشل إرسال أمر التشغيل');setTimeout(refresh,1500);setTimeout(refresh,5000);setTimeout(refresh,10000)}
 async function refresh(){let j=await api('/api/accounts');if(!j.ok)return;accounts.innerHTML='';friendBot.innerHTML='';for(let a of j.accounts){let o=document.createElement('option');o.value=a.uid;o.textContent=a.uid+' — '+a.status;friendBot.appendChild(o);let d=document.createElement('div');d.className='account';let st=a.status==='online'?'status online':'status';d.innerHTML=`<b>UID: ${a.uid}</b><div class="${st}">الحالة: ${a.status}</div><div class="muted">المنطقة: ${a.region} · ${a.running?'الخيط يعمل':'الخيط متوقف'}</div><div class="muted">آخر خطأ: ${a.last_error||'لا يوجد'}</div><div class="actions"><button onclick="act('${a.uid}','start')">تشغيل</button><button class="alt" onclick="act('${a.uid}','stop')">إيقاف</button><button class="alt" onclick="act('${a.uid}','restart')">إعادة تشغيل</button><button class="danger" onclick="act('${a.uid}','delete')">حذف</button></div>`;accounts.appendChild(d)}}
-async function sendFriend(){let j=await api('/api/friend',{bot_uid:friendBot.value,target_uid:target.value});friendMsg.textContent=j.ok?'نجح إرسال الطلب: '+j.result:'فشل الإرسال: '+(j.error||j.result||'unknown')}
+async function sendFriend(){friendMsg.textContent='جارٍ إرسال طلب الصداقة…';let j=await api('/api/friend',{bot_uid:friendBot.value,target_uid:target.value});friendMsg.textContent=j.ok?'✅ نجح إرسال الطلب: '+j.result:'⚠️ فشل الإرسال: '+(j.error||j.result||'unknown')+(j.detail?' — '+j.detail:'');if(j.error==='bot_token_not_ready')setTimeout(refresh,1500)}
 </script></html>"""
 
 
